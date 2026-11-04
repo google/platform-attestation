@@ -7,7 +7,7 @@ import (
 	"io"
 )
 
-// TitanHeaderMagic is the magic number identifying a Titan Region Descriptor ("_HAVEND_").
+// TitanHeaderMagic is the magic number identifying a Titan Region Descriptor.
 const TitanHeaderMagic = 0x5f444e455641485f
 
 // SignedHeaderSize is the exact size of the SignedHeader struct in bytes.
@@ -15,10 +15,12 @@ const SignedHeaderSize = 1024
 
 // SignedHeader Byte Offsets:
 const (
-	MagicFieldOffset     = 0
-	ImageSizeFieldOffset = 808
-	MajorFieldOffset     = 864
-	TagFieldOffset       = 392
+	MagicFieldOffset           = 0
+	TagFieldOffset             = 392
+	ImageSizeFieldOffset       = 808
+	MajorFieldOffset           = 864
+	Config1FieldOffset         = 888
+	RWProductFamilyFieldOffset = 992
 )
 
 // TitanRegionDescriptor maps the layout of the update bundle components.

@@ -59,8 +59,8 @@ func createMockBundleV2(t *testing.T, magic uint32, major uint32) []byte {
 	hashB := sha256.Sum256(fwB[titanheader.TagFieldOffset:])
 
 	var metadata bundlev2.UnsignedMetadata
-	metadata.Tag = bundlev2.UnsignedMetadataMagic // "IMG_HASH"
-	metadata.StructLength = bundlev2.UnsignedMetadataLength
+	metadata.Tag = bundlev2.UnsignedMetadataMagic // "ATST"
+	metadata.WordLength = bundlev2.UnsignedMetadataWordLength
 	metadata.RWAHash = hashA
 	metadata.RWBHash = hashB
 

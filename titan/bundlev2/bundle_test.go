@@ -61,8 +61,8 @@ func createMockBundleV2(t *testing.T, descriptorOffset int64, magic uint32, majo
 
 	// --- 3. Assemble trailing metadata struct ---
 	var metadata UnsignedMetadata
-	metadata.Tag = UnsignedMetadataMagic // "IMG_HASH"
-	metadata.StructLength = UnsignedMetadataLength
+	metadata.Tag = UnsignedMetadataMagic // "ATST"
+	metadata.WordLength = UnsignedMetadataWordLength
 	if corruptMetadata {
 		metadata.RWAHash = [32]byte{0x11, 0x22}
 		metadata.RWBHash = [32]byte{0x33, 0x44}
@@ -160,8 +160,8 @@ func TestHashBundleV2_Success(t *testing.T) {
 	}
 }
 
-// TestHashBundleV2_GranitePrefix verifies scanning logic finds the bundle offset at 12 under both Titan V1 and Titan V3.
-func TestHashBundleV2_GranitePrefix(t *testing.T) {
+// TestHashBundleV2_Offset12Prefix verifies scanning logic finds the bundle offset at 12 under both Titan V1 and Titan V3.
+func TestHashBundleV2_Offset12Prefix(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		magic uint32
@@ -211,8 +211,8 @@ func TestHashSingleFirmwareV2_Success(t *testing.T) {
 			hashVal := sha256.Sum256(fw[titanheader.TagFieldOffset:])
 
 			var metadata UnsignedMetadata
-			metadata.Tag = UnsignedMetadataMagic // "IMG_HASH"
-			metadata.StructLength = UnsignedMetadataLength
+			metadata.Tag = UnsignedMetadataMagic // "ATST"
+			metadata.WordLength = UnsignedMetadataWordLength
 			metadata.RWAHash = hashVal
 			metadata.RWBHash = [32]byte{0xAA}
 
@@ -360,8 +360,8 @@ func TestHashSingleFirmwareV2_InvalidMetadataTag(t *testing.T) {
 	hashVal := sha256.Sum256(fw[titanheader.TagFieldOffset:])
 
 	var metadata UnsignedMetadata
-	metadata.Tag = 0xBAAAAAAAD // bad tag magic!
-	metadata.StructLength = UnsignedMetadataLength
+	metadata.Tag = 0xBAAAAAAD // bad tag magic!
+	metadata.WordLength = UnsignedMetadataWordLength
 	metadata.RWAHash = hashVal
 	metadata.RWBHash = [32]byte{0xAA}
 
@@ -387,7 +387,7 @@ func TestHashSingleFirmwareV2_InvalidMetadataTag(t *testing.T) {
 	}
 }
 
-// TestHashSingleFirmwareV2_InvalidMetadataLength verifies metadata byte length mismatch errors.
+// TestHashSingleFirmwareV2_InvalidMetadataLength verifies metadata word length mismatch errors.
 func TestHashSingleFirmwareV2_InvalidMetadataLength(t *testing.T) {
 	const magic = TitanV3Magic
 	const major = 777
@@ -404,7 +404,7 @@ func TestHashSingleFirmwareV2_InvalidMetadataLength(t *testing.T) {
 
 	var metadata UnsignedMetadata
 	metadata.Tag = UnsignedMetadataMagic
-	metadata.StructLength = 99 // bad length!
+	metadata.WordLength = 99 // bad length!
 	metadata.RWAHash = hashVal
 	metadata.RWBHash = [32]byte{0xAA}
 
@@ -427,5 +427,49 @@ func TestHashSingleFirmwareV2_InvalidMetadataLength(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "unexpected metadata structural length") {
 		t.Errorf("HashSingleFirmwareV2() error = %q, want substring %q", err.Error(), "unexpected metadata structural length")
+	}
+}
+
+// TestHashSingleFirmwareV2_InvalidMetadataFlags verifies metadata non-zero reserved/flags errors.
+func TestHashSingleFirmwareV2_InvalidMetadataFlags(t *testing.T) {
+	const magic = TitanV3Magic
+	const major = 777
+	const imageSize uint32 = 2049
+	const markerIndex = 500
+	const markerCC = 0xCC
+
+	fw := make([]byte, imageSize)
+	binary.LittleEndian.PutUint32(fw[titanheader.MagicFieldOffset:titanheader.MagicFieldOffset+4], magic)
+	binary.LittleEndian.PutUint32(fw[titanheader.ImageSizeFieldOffset:titanheader.ImageSizeFieldOffset+4], imageSize)
+	binary.LittleEndian.PutUint32(fw[titanheader.MajorFieldOffset:titanheader.MajorFieldOffset+4], major)
+	fw[markerIndex] = markerCC
+	hashVal := sha256.Sum256(fw[titanheader.TagFieldOffset:])
+
+	var metadata UnsignedMetadata
+	metadata.Tag = UnsignedMetadataMagic
+	metadata.WordLength = UnsignedMetadataWordLength
+	metadata.Flags = 1 // non-zero flags!
+	metadata.RWAHash = hashVal
+	metadata.RWBHash = [32]byte{0xAA}
+
+	var metaBuf bytes.Buffer
+	if err := binary.Write(&metaBuf, binary.LittleEndian, &metadata); err != nil {
+		t.Fatalf("Failed to serialize metadata: %v", err)
+	}
+	metaBytes := metaBuf.Bytes()
+
+	alignedStart := alignUp(imageSize, AlignmentSize)
+	totalSize := alignedStart + 2048
+	data := make([]byte, totalSize)
+	copy(data[0:], fw)
+	copy(data[alignedStart:], metaBytes)
+
+	reader := bytes.NewReader(data)
+	_, _, err := HashSingleFirmwareV2(reader, 0)
+	if err == nil {
+		t.Fatal("HashSingleFirmwareV2 succeeded, want error for non-zero metadata flags")
+	}
+	if !strings.Contains(err.Error(), "unexpected metadata reserved") {
+		t.Errorf("HashSingleFirmwareV2() error = %q, want substring %q", err.Error(), "unexpected metadata reserved")
 	}
 }

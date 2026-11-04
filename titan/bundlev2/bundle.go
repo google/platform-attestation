@@ -22,17 +22,19 @@ const (
 
 // UnsignedMetadataConstants:
 const (
-	AlignmentSize          = 2048
-	UnsignedMetadataMagic  = 0x494d475f48415348 // "IMG_HASH"
-	UnsignedMetadataLength = 64                 // combined length of target hashes
+	AlignmentSize              = 2048
+	UnsignedMetadataMagic      = 0x54535441 // "ATST" in little-endian
+	UnsignedMetadataWordLength = 16         // combined length of target hashes in 32-bit words (64 / 4)
 )
 
-// UnsignedMetadata represents the trailing metadata block containing image hashes.
+// UnsignedMetadata represents the trailing ATST TLV record containing image hashes.
 type UnsignedMetadata struct {
-	Tag          uint64
-	StructLength uint32
-	RWAHash      [32]byte
-	RWBHash      [32]byte
+	Tag        uint32
+	WordLength uint16
+	Reserved   uint8
+	Flags      uint8
+	RWAHash    [32]byte
+	RWBHash    [32]byte
 }
 
 // TitanImageMetadataV2 holds the unified digest and version of a parsed Bundle Version 2 update bundle.
@@ -98,8 +100,11 @@ func HashSingleFirmwareV2(r io.ReadSeeker, copyStart int64) ([]byte, uint32, err
 	if metadata.Tag != UnsignedMetadataMagic {
 		return nil, 0, fmt.Errorf("unexpected metadata magic 0x%x", metadata.Tag)
 	}
-	if metadata.StructLength != UnsignedMetadataLength {
-		return nil, 0, fmt.Errorf("unexpected metadata structural length %d", metadata.StructLength)
+	if metadata.WordLength != UnsignedMetadataWordLength {
+		return nil, 0, fmt.Errorf("unexpected metadata structural length %d", metadata.WordLength)
+	}
+	if metadata.Reserved != 0 || metadata.Flags != 0 {
+		return nil, 0, fmt.Errorf("unexpected metadata reserved (0x%x) or flags (0x%x)", metadata.Reserved, metadata.Flags)
 	}
 
 	// Verify calculatedHash matches either metadata.RWAHash or metadata.RWBHash (cross-copy attestation)
