@@ -45,6 +45,14 @@ type TitanImageMetadataV2 struct {
 
 // HashSingleFirmwareV2 parses a Titan firmware stream, validates its metadata, and returns its digest and version.
 func HashSingleFirmwareV2(r io.ReadSeeker, copyStart int64) ([]byte, uint32, error) {
+	streamSize, err := r.Seek(0, io.SeekEnd)
+	if err != nil {
+		return nil, 0, fmt.Errorf("failed to determine stream size: %w", err)
+	}
+	if copyStart < 0 {
+		return nil, 0, fmt.Errorf("invalid negative firmware copy offset %d", copyStart)
+	}
+
 	if _, err := r.Seek(copyStart, io.SeekStart); err != nil {
 		return nil, 0, fmt.Errorf("failed to seek to SignedHeader: %w", err)
 	}
@@ -67,27 +75,32 @@ func HashSingleFirmwareV2(r io.ReadSeeker, copyStart int64) ([]byte, uint32, err
 	if err != nil {
 		return nil, 0, err
 	}
+	if imageSize < titanheader.SignedHeaderSize {
+		return nil, 0, fmt.Errorf("invalid SignedHeader image size %d: smaller than SignedHeader size %d", imageSize, titanheader.SignedHeaderSize)
+	}
+	if int64(imageSize) > streamSize-copyStart {
+		return nil, 0, fmt.Errorf("invalid SignedHeader image size %d: exceeds remaining stream size %d", imageSize, streamSize-copyStart)
+	}
 	major, err := readUint32(header[titanheader.MajorFieldOffset : titanheader.MajorFieldOffset+4])
 	if err != nil {
 		return nil, 0, err
 	}
 
-	// Read signed program body starting at tag field (offset 392) to imageSize
-	bodySize := imageSize - titanheader.TagFieldOffset
+	// Stream signed program body starting at tag field (offset 392) to imageSize.
+	bodySize := int64(imageSize) - titanheader.TagFieldOffset
 	if _, err := r.Seek(copyStart+titanheader.TagFieldOffset, io.SeekStart); err != nil {
 		return nil, 0, fmt.Errorf("failed to seek to program body start: %w", err)
 	}
 
-	programBody := make([]byte, bodySize)
-	if _, err := io.ReadFull(r, programBody); err != nil {
+	hasher := sha256.New()
+	if _, err := io.CopyN(hasher, r, bodySize); err != nil {
 		return nil, 0, fmt.Errorf("failed to read program body: %w", err)
 	}
+	calculatedHash := hasher.Sum(nil)
 
-	calculatedHash := sha256.Sum256(programBody)
-
-	// The UnsignedMetadata trailer lies at the next 2KB flash boundary (alignUp)
-	alignedStart := alignUp(imageSize, AlignmentSize)
-	if _, err := r.Seek(copyStart+int64(alignedStart), io.SeekStart); err != nil {
+	// The UnsignedMetadata trailer lies at the next 2KB flash boundary (alignUp).
+	alignedStart := alignUp(int64(imageSize), AlignmentSize)
+	if _, err := r.Seek(copyStart+alignedStart, io.SeekStart); err != nil {
 		return nil, 0, fmt.Errorf("failed to seek to unsigned metadata: %w", err)
 	}
 
@@ -108,13 +121,13 @@ func HashSingleFirmwareV2(r io.ReadSeeker, copyStart int64) ([]byte, uint32, err
 	}
 
 	// Verify calculatedHash matches either metadata.RWAHash or metadata.RWBHash (cross-copy attestation)
-	matchA := bytes.Equal(calculatedHash[:], metadata.RWAHash[:])
-	matchB := bytes.Equal(calculatedHash[:], metadata.RWBHash[:])
+	matchA := bytes.Equal(calculatedHash, metadata.RWAHash[:])
+	matchB := bytes.Equal(calculatedHash, metadata.RWBHash[:])
 	if !matchA && !matchB {
 		return nil, 0, fmt.Errorf("cryptographic verification failed: calculated hash %x does not match metadata RWAHash (%x) nor RWBHash (%x)", calculatedHash, metadata.RWAHash, metadata.RWBHash)
 	}
 
-	return calculatedHash[:], major, nil
+	return calculatedHash, major, nil
 }
 
 // HashBundleV2 parses a Bundle Version 2 update bundle and returns its unified digest and version.
@@ -180,7 +193,7 @@ func HashBundleV2FromFile(path string) (*TitanImageMetadataV2, error) {
 }
 
 // alignUp rounds val up to the next multiple of align.
-func alignUp(val uint32, align uint32) uint32 {
+func alignUp(val int64, align int64) int64 {
 	return (val + align - 1) & ^(align - 1)
 }
 

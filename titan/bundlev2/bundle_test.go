@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -222,7 +223,7 @@ func TestHashSingleFirmwareV2_Success(t *testing.T) {
 			}
 			metaBytes := metaBuf.Bytes()
 
-			alignedStart := alignUp(imageSize, AlignmentSize)
+			alignedStart := alignUp(int64(imageSize), AlignmentSize)
 			totalSize := alignedStart + 2048
 			data := make([]byte, totalSize)
 			copy(data[0:], fw)
@@ -325,6 +326,119 @@ func TestHashSingleFirmwareV2_InvalidMagic(t *testing.T) {
 	}
 }
 
+// TestHashSingleFirmwareV2_InvalidCopyStart verifies that negative or out-of-bounds
+// copyStart offsets return errors.
+func TestHashSingleFirmwareV2_InvalidCopyStart(t *testing.T) {
+	tests := []struct {
+		name      string
+		copyStart int64
+		wantErr   string
+	}{
+		{
+			name:      "NegativeOffset",
+			copyStart: -1,
+			wantErr:   "invalid negative firmware copy offset",
+		},
+		{
+			name:      "PastStreamEnd",
+			copyStart: titanheader.SignedHeaderSize + 1,
+			wantErr:   "failed to read SignedHeader",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			hdr := make([]byte, titanheader.SignedHeaderSize)
+			_, _, err := HashSingleFirmwareV2(bytes.NewReader(hdr), tc.copyStart)
+			if err == nil {
+				t.Fatalf("HashSingleFirmwareV2() with copyStart=%d succeeded, want error", tc.copyStart)
+			}
+			if !strings.Contains(err.Error(), tc.wantErr) {
+				t.Errorf("HashSingleFirmwareV2() error = %q, want substring %q", err.Error(), tc.wantErr)
+			}
+		})
+	}
+}
+
+// TestHashSingleFirmwareV2_InvalidImageSize verifies that imageSize values below
+// SignedHeaderSize or exceeding the remaining stream size return an error.
+func TestHashSingleFirmwareV2_InvalidImageSize(t *testing.T) {
+	tests := []struct {
+		name      string
+		imageSize uint32
+		wantErr   string
+	}{
+		{
+			name:      "Zero",
+			imageSize: 0,
+			wantErr:   "smaller than SignedHeader size",
+		},
+		{
+			name:      "SmallerThanTagOffset",
+			imageSize: titanheader.TagFieldOffset - 1,
+			wantErr:   "smaller than SignedHeader size",
+		},
+		{
+			name:      "EqualToTagOffset",
+			imageSize: titanheader.TagFieldOffset,
+			wantErr:   "smaller than SignedHeader size",
+		},
+		{
+			name:      "SmallerThanSignedHeader",
+			imageSize: titanheader.SignedHeaderSize - 1,
+			wantErr:   "smaller than SignedHeader size",
+		},
+		{
+			name:      "ExceedsStreamSize",
+			imageSize: titanheader.SignedHeaderSize + 1,
+			wantErr:   "exceeds remaining stream size",
+		},
+		{
+			name:      "MaxUint32",
+			imageSize: math.MaxUint32,
+			wantErr:   "exceeds remaining stream size",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			hdr := make([]byte, titanheader.SignedHeaderSize)
+			binary.LittleEndian.PutUint32(hdr[titanheader.MagicFieldOffset:titanheader.MagicFieldOffset+4], TitanV3Magic)
+			binary.LittleEndian.PutUint32(hdr[titanheader.ImageSizeFieldOffset:titanheader.ImageSizeFieldOffset+4], tc.imageSize)
+
+			_, _, err := HashSingleFirmwareV2(bytes.NewReader(hdr), 0)
+			if err == nil {
+				t.Fatalf("HashSingleFirmwareV2() with imageSize=%d succeeded, want error", tc.imageSize)
+			}
+			if !strings.Contains(err.Error(), tc.wantErr) {
+				t.Errorf("HashSingleFirmwareV2() error = %q, want substring %q", err.Error(), tc.wantErr)
+			}
+		})
+	}
+}
+
+// TestAlignUp verifies 2KB page alignment including values near math.MaxUint32
+// that would previously overflow uint32 arithmetic.
+func TestAlignUp(t *testing.T) {
+	tests := []struct {
+		name string
+		val  int64
+		want int64
+	}{
+		{name: "AlreadyAligned", val: 2048, want: 2048},
+		{name: "Unaligned", val: 2049, want: 4096},
+		{name: "MaxUint32NoOverflow", val: math.MaxUint32, want: 1 << 32},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := alignUp(tc.val, AlignmentSize); got != tc.want {
+				t.Errorf("alignUp(%d, %d) = %d, want %d", tc.val, AlignmentSize, got, tc.want)
+			}
+		})
+	}
+}
+
 // TestHashBundleV2_InvalidDescriptorMagic verifies descriptor magic mismatch errors.
 func TestHashBundleV2_InvalidDescriptorMagic(t *testing.T) {
 	const magic = TitanV3Magic
@@ -371,7 +485,7 @@ func TestHashSingleFirmwareV2_InvalidMetadataTag(t *testing.T) {
 	}
 	metaBytes := metaBuf.Bytes()
 
-	alignedStart := alignUp(imageSize, AlignmentSize)
+	alignedStart := alignUp(int64(imageSize), AlignmentSize)
 	totalSize := alignedStart + 2048
 	data := make([]byte, totalSize)
 	copy(data[0:], fw)
@@ -414,7 +528,7 @@ func TestHashSingleFirmwareV2_InvalidMetadataLength(t *testing.T) {
 	}
 	metaBytes := metaBuf.Bytes()
 
-	alignedStart := alignUp(imageSize, AlignmentSize)
+	alignedStart := alignUp(int64(imageSize), AlignmentSize)
 	totalSize := alignedStart + 2048
 	data := make([]byte, totalSize)
 	copy(data[0:], fw)
@@ -458,7 +572,7 @@ func TestHashSingleFirmwareV2_InvalidMetadataFlags(t *testing.T) {
 	}
 	metaBytes := metaBuf.Bytes()
 
-	alignedStart := alignUp(imageSize, AlignmentSize)
+	alignedStart := alignUp(int64(imageSize), AlignmentSize)
 	totalSize := alignedStart + 2048
 	data := make([]byte, totalSize)
 	copy(data[0:], fw)
