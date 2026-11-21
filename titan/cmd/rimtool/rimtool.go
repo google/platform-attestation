@@ -8,16 +8,10 @@ import (
 	"io"
 	"os"
 
+	"github.com/google/platform-attestation/titan/bundlev1"
 	"github.com/google/platform-attestation/titan/bundlev2"
 	"github.com/google/platform-attestation/titan/descriptor"
 	"github.com/google/platform-attestation/titan/titanheader"
-)
-
-type firmwareType string
-
-const (
-	titanV2         firmwareType = "titan_v2"
-	imageDescriptor firmwareType = "image_descriptor"
 )
 
 // RunApp parses parameters, sniffs target firmware types, and executes platform attestation hash checks.
@@ -65,16 +59,26 @@ func runGenerateHash(args []string, stdout, stderr io.Writer) error {
 	}
 	defer f.Close()
 
-	// 1. Sniff Step A: Check if it is a Titan V2 Bundle.
+	// 1. Sniff Step A: Check if it is a Titan Bundle (V1 or V2).
 	if _, err := titanheader.ScanHeader(f); err == nil {
-		if _, err := f.Seek(0, io.SeekStart); err == nil {
-			res, err := bundlev2.HashBundleV2(f)
-			if err == nil {
-				majorStr := fmt.Sprintf("%d", res.Major)
-				printCLIResult(titanV2, "", majorStr, res.Digest, stdout)
-				return nil
-			}
+		isV2, err := titanheader.IsBundleV2(f)
+		if err != nil {
+			return fmt.Errorf("failed to determine Titan bundle version: %w", err)
 		}
+		if isV2 {
+			res, err := bundlev2.HashBundleV2(f)
+			if err != nil {
+				return fmt.Errorf("failed to hash Titan V2 bundle: %w", err)
+			}
+			printTitanV2Result(res, stdout)
+			return nil
+		}
+		res, err := bundlev1.HashBundle(f)
+		if err != nil {
+			return fmt.Errorf("failed to hash Titan V1 bundle: %w", err)
+		}
+		printTitanV1Result(res, stdout)
+		return nil
 	}
 
 	// 2. Sniff Step B: Check if it is a BIOS/BMC Image Descriptor.
@@ -82,24 +86,30 @@ func runGenerateHash(args []string, stdout, stderr io.Writer) error {
 		descHash, err := descriptor.ExtractAndHash(f)
 		if err == nil {
 			hashName := descriptor.HashTypeName[descHash.HashType()]
-			printCLIResult(imageDescriptor, hashName, "", descHash.Digest(), stdout)
+			printDescriptorResult(hashName, descHash.Digest(), stdout)
 			return nil
 		}
 	}
 
 	// 3. Fallback: Binary packaging not recognized.
-	return fmt.Errorf("unrecognized or corrupt firmware packaging format (failed both Titan V2 and BIOS/BMC audits)")
+	return fmt.Errorf("unrecognized or corrupt firmware packaging format (failed both Titan and BIOS/BMC audits)")
 }
 
-func printCLIResult(typ firmwareType, hashType, payloadVersion string, digest []byte, w io.Writer) {
-	digestHex := hex.EncodeToString(digest)
+func printTitanV1Result(res *bundlev1.TitanImageMetadata, w io.Writer) {
+	fmt.Fprintln(w, "Type:     Titan V1 Bundle")
+	fmt.Fprintf(w, "Version:  %d\n", res.Major)
+	fmt.Fprintf(w, "Digest A: %s\n", hex.EncodeToString(res.DigestA))
+	fmt.Fprintf(w, "Digest B: %s\n", hex.EncodeToString(res.DigestB))
+}
 
-	if typ == titanV2 {
-		fmt.Fprintln(w, "Type:    Titan V2 Bundle")
-		fmt.Fprintf(w, "Version: %s\n", payloadVersion)
-	} else {
-		fmt.Fprintln(w, "Type:    Image Descriptor")
-		fmt.Fprintf(w, "Hash:    %s\n", hashType)
-	}
-	fmt.Fprintf(w, "Digest:  %s\n", digestHex)
+func printTitanV2Result(res *bundlev2.TitanImageMetadataV2, w io.Writer) {
+	fmt.Fprintln(w, "Type:    Titan V2 Bundle")
+	fmt.Fprintf(w, "Version: %d\n", res.Major)
+	fmt.Fprintf(w, "Digest:  %s\n", hex.EncodeToString(res.Digest))
+}
+
+func printDescriptorResult(hashType string, digest []byte, w io.Writer) {
+	fmt.Fprintln(w, "Type:    Image Descriptor")
+	fmt.Fprintf(w, "Hash:    %s\n", hashType)
+	fmt.Fprintf(w, "Digest:  %s\n", hex.EncodeToString(digest))
 }
