@@ -52,7 +52,6 @@ const (
 // MailboxMagic magic number fills a mailbox region
 const MailboxMagic = "_HVNMAIL"
 
-// LINT.IfChange
 // ImageRegionProtected gives alignment and size constraints for protected pages.
 const (
 	ImageRegionProtectedAlignment = 4096

@@ -386,13 +386,11 @@ func ReadDescriptorParts(r io.ReadSeeker) (*DescriptorParts, error) {
 	// Parse optional signature
 	// Signature is not present for Signature_None, otherwise, it is required.
 	var sig SignatureRSAOrDigest
-	// LINT.IfChange
 	if dp.Descriptor.VerificationScheme == VerificationSchemeSHA256 {
 		sig, err = NewSignatureDigest(dp.Descriptor.VerificationScheme)
 	} else {
 		sig, err = NewSignatureRSA(dp.Descriptor.VerificationScheme, 0, 0, 0, nil)
 	}
-	// LINT.ThenChange(//depot/google3/platforms/security/titan/gq/keyinfo.go)
 	if err != nil {
 		return dp, err
 	}
